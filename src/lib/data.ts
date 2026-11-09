@@ -21,6 +21,7 @@ import {
   presentations,
   presentationGroups,
   presentationMembers,
+  certificates,
   quizzes,
   quizAttempts,
 } from "./db/schema";
@@ -617,6 +618,64 @@ export async function getStudentsForBatch(batchId: string | null) {
   return studentRows
     .filter((u) => visibleToBatch(batchId, u.batchId))
     .map((u) => ({ id: u.id, name: u.name, email: u.email }));
+}
+
+/**
+ * Every student with their certificate eligibility and approval state, for the
+ * admin's approval screen.
+ *
+ * Eligibility and approval are deliberately separate: meeting the four
+ * requirements only makes a student eligible, and an admin can approve someone
+ * who falls short (a waiver) or hold back someone who qualifies.
+ */
+export async function getCertificateApprovals() {
+  const [studentRows, certRows, batchRows] = await Promise.all([
+    loadUsers().then((r) => r.filter((u) => u.role === "student")),
+    db.select().from(certificates),
+    loadBatches(),
+  ]);
+
+  const batchName = new Map(batchRows.map((b) => [b.id, b.name]));
+
+  // getCertificateProgress reads memoised tables, so this is cheap per student.
+  const rows = await Promise.all(
+    studentRows.map(async (u) => {
+      const { requirements, allMet } = await getCertificateProgress(u.id);
+      const cert = certRows.find((c) => c.userId === u.id);
+      return {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        batchName: u.batchId ? (batchName.get(u.batchId) ?? null) : null,
+        requirements,
+        eligible: allMet,
+        approved: Boolean(cert),
+        issuedAt: cert?.issuedAt ?? null,
+        periodStart: cert?.periodStart ?? null,
+        periodEnd: cert?.periodEnd ?? null,
+      };
+    })
+  );
+
+  return rows.sort(
+    (a, b) =>
+      Number(b.approved) - Number(a.approved) ||
+      Number(b.eligible) - Number(a.eligible) ||
+      a.name.localeCompare(b.name)
+  );
+}
+
+/** A student's own certificate, if an admin has approved one. */
+export async function getMyCertificate(userId: string) {
+  const [cert] = await db.select().from(certificates).where(eq(certificates.userId, userId)).limit(1);
+  if (!cert) return null;
+  const [course] = await db.select().from(courses).where(eq(courses.id, cert.courseId)).limit(1);
+  return {
+    issuedAt: cert.issuedAt,
+    periodStart: cert.periodStart,
+    periodEnd: cert.periodEnd,
+    courseTitle: course?.title ?? "AI Automation Bootcamp",
+  };
 }
 
 export async function getUserById(userId: string) {

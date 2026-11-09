@@ -1,118 +1,151 @@
 "use client";
 
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { GraduationCap, Download, Share2, CheckCircle2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
+import { GraduationCap, Download, Share2, CheckCircle2, Clock, Lock } from "lucide-react";
+import { certificateHtml } from "@/components/certificates/certificate-template";
 
 type Requirement = { label: string; met: boolean; detail?: string };
 
-const COURSE = "AI Automation Mastery";
-const APP_URL =
-  process.env.NEXT_PUBLIC_APP_URL ||
-  (typeof window !== "undefined" ? window.location.origin : "https://techticks.academy");
+export type MyCertificate = {
+  issuedAt: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  courseTitle: string;
+};
 
+/**
+ * A student's certificate.
+ *
+ * Meeting the requirements is not enough on its own — nothing is downloadable
+ * until an admin approves it, so the page has three states: still working
+ * towards it, eligible and awaiting approval, and approved.
+ */
 export function CertificateClient({
   studentName,
   requirements,
   allMet,
+  certificate,
 }: {
   studentName: string;
   requirements: Requirement[];
   allMet: boolean;
+  certificate: MyCertificate | null;
 }) {
-  const issuedOn = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  const approved = Boolean(certificate);
+  const met = requirements.filter((r) => r.met).length;
 
-  function downloadCertificate() {
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${COURSE} — Certificate</title>
-      <style>
-        *{margin:0;box-sizing:border-box;font-family:Georgia,'Times New Roman',serif}
-        body{display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0a0a0a}
-        .cert{width:1000px;max-width:96vw;padding:64px;background:linear-gradient(135deg,#faf7ff,#fff);
-          border:12px solid #7c3aed;border-radius:16px;text-align:center;color:#1a1a2e}
-        .badge{font-size:56px}
-        .kicker{letter-spacing:6px;text-transform:uppercase;color:#7c3aed;font-size:14px;margin:24px 0 8px}
-        h1{font-size:40px;margin:8px 0 24px}
-        .name{font-size:52px;color:#5b21b6;border-bottom:2px solid #c4b5fd;display:inline-block;padding:0 24px 8px;margin:16px 0}
-        .course{font-size:26px;margin-top:24px;font-weight:bold}
-        .meta{margin-top:40px;display:flex;justify-content:space-between;font-size:14px;color:#555}
-        @media print{body{background:#fff}.cert{border-color:#7c3aed}}
-      </style></head><body>
-      <div class="cert">
-        <div class="badge">🎓</div>
-        <div class="kicker">TechTicks AI Automation Academy</div>
-        <h1>Certificate of Completion</h1>
-        <p>This is proudly presented to</p>
-        <div class="name">${studentName}</div>
-        <p>for successfully completing the course</p>
-        <div class="course">${COURSE}</div>
-        <div class="meta"><span>Issued: ${issuedOn}</span><span>${APP_URL}</span></div>
-      </div>
-      <script>window.onload=function(){setTimeout(function(){window.print()},300)}</script>
-      </body></html>`;
-    const win = window.open("", "_blank");
-    if (!win) {
-      alert("Please allow pop-ups to download your certificate.");
-      return;
-    }
-    win.document.write(html);
-    win.document.close();
+  function openCertificate() {
+    if (!certificate) return;
+    const html = certificateHtml({
+      studentName,
+      courseTitle: certificate.courseTitle,
+      periodStart: certificate.periodStart,
+      periodEnd: certificate.periodEnd,
+      logoUrl: `${window.location.origin}/techticks-logo.png`,
+    });
+    const w = window.open("", "_blank");
+    if (!w) return;
+    w.document.write(html);
+    w.document.close();
   }
 
   function shareOnLinkedIn() {
-    const url = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(APP_URL)}`;
-    window.open(url, "_blank", "noopener,noreferrer,width=720,height=640");
+    if (!certificate) return;
+    const url = new URL("https://www.linkedin.com/sharing/share-offsite/");
+    url.searchParams.set("url", window.location.origin);
+    window.open(url.toString(), "_blank", "noopener,noreferrer");
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-zinc-400">Earn your {COURSE} certificate</p>
-      </div>
+      <p className="text-zinc-400">Your certificate of course completion</p>
 
       <Card>
-        <CardContent className="p-8">
-          <div className="mx-auto max-w-lg text-center">
-            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-violet-400">
-              <GraduationCap className="h-10 w-10 text-white" />
-            </div>
-            <h3 className="mt-6 text-2xl font-bold text-zinc-100">{COURSE} Certificate</h3>
-            <p className="mt-2 text-zinc-400">Complete all requirements to unlock your certificate</p>
+        <CardContent className="flex flex-col items-center gap-4 p-8 text-center">
+          <span
+            className={cn(
+              "flex h-16 w-16 items-center justify-center rounded-2xl",
+              approved ? "bg-[var(--accent)] text-[var(--accent-ink)]" : "bg-[var(--surface-sunk)] text-zinc-500"
+            )}
+          >
+            {approved ? <GraduationCap className="h-8 w-8" /> : <Lock className="h-7 w-7" />}
+          </span>
 
-            <div className="mt-8 space-y-3 text-left">
-              {requirements.length === 0 ? (
-                <p className="py-4 text-center text-sm text-zinc-500">No certificate progress to show.</p>
-              ) : (
-                requirements.map((req) => (
-                  <div key={req.label} className="flex items-center gap-3 rounded-lg border border-zinc-800 p-3">
-                    <CheckCircle2 className={`h-5 w-5 shrink-0 ${req.met ? "text-emerald-400" : "text-zinc-600"}`} />
-                    <div className="min-w-0">
-                      <span className={req.met ? "text-zinc-200" : "text-zinc-500"}>{req.label}</span>
-                      {req.detail && <span className="ml-2 text-xs text-zinc-500">({req.detail})</span>}
-                    </div>
-                    <Badge variant={req.met ? "success" : "default"} className="ml-auto shrink-0">
-                      {req.met ? "Done" : "Pending"}
-                    </Badge>
-                  </div>
-                ))
-              )}
+          {approved && certificate ? (
+            <>
+              <div>
+                <p className="font-display text-2xl font-bold text-zinc-100">Certificate approved</p>
+                <p className="mt-1 text-sm text-zinc-400">
+                  Issued {formatDate(certificate.issuedAt)} · {certificate.courseTitle}
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={openCertificate}>
+                  <Download className="h-4 w-4" /> Open / print certificate
+                </Button>
+                <Button variant="secondary" onClick={shareOnLinkedIn}>
+                  <Share2 className="h-4 w-4" /> Share on LinkedIn
+                </Button>
+              </div>
+              <p className="text-xs text-zinc-500">
+                Opens in a new tab — use your browser&apos;s print dialog to save it as a PDF.
+              </p>
+            </>
+          ) : allMet ? (
+            <>
+              <div>
+                <p className="font-display text-2xl font-bold text-zinc-100">Awaiting approval</p>
+                <p className="mt-1 max-w-md text-sm text-zinc-400">
+                  You have met every requirement. Your trainer still needs to approve the
+                  certificate before it can be issued.
+                </p>
+              </div>
+              <Badge variant="warning">
+                <Clock className="mr-1 h-3 w-3" /> With your trainer
+              </Badge>
+            </>
+          ) : (
+            <div>
+              <p className="font-display text-2xl font-bold text-zinc-100">Not yet earned</p>
+              <p className="mt-1 max-w-md text-sm text-zinc-400">
+                {met} of {requirements.length} requirements met. Finish the rest and your trainer
+                will review it.
+              </p>
             </div>
+          )}
+        </CardContent>
+      </Card>
 
-            <p className="mt-4 text-xs text-amber-400">
-              {allMet
-                ? "All requirements met — your verified certificate is ready to download."
-                : "The certificate unlocks once every requirement above is met."}
-            </p>
-
-            <div className="mt-8 flex justify-center gap-3">
-              <Button onClick={downloadCertificate} disabled={!allMet}>
-                <Download className="h-4 w-4" /> Download PDF
-              </Button>
-              <Button variant="secondary" onClick={shareOnLinkedIn} disabled={!allMet}>
-                <Share2 className="h-4 w-4" /> Share on LinkedIn
-              </Button>
-            </div>
-          </div>
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>Requirements</CardTitle>
+          <span className="text-sm font-semibold tabular-nums text-[var(--accent)]">
+            {met}/{requirements.length}
+          </span>
+        </CardHeader>
+        <CardContent>
+          <ul className="space-y-3">
+            {requirements.map((r) => (
+              <li key={r.label} className="flex items-start gap-3 text-sm">
+                <span
+                  className={cn(
+                    "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                    r.met ? "bg-emerald-500 text-white" : "border border-[var(--line-strong)]"
+                  )}
+                >
+                  {r.met && <CheckCircle2 className="h-3.5 w-3.5" />}
+                </span>
+                <span className="min-w-0">
+                  <span className={r.met ? "text-zinc-200" : "text-zinc-400"}>{r.label}</span>
+                  {r.detail && <span className="block text-xs text-zinc-500">{r.detail}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
         </CardContent>
       </Card>
     </div>

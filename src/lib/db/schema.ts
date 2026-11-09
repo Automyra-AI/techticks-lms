@@ -265,11 +265,22 @@ export const quizAttempts = sqliteTable("quiz_attempts", {
   submittedAt: text("submitted_at").notNull(),
 });
 
+/**
+ * An issued certificate.
+ *
+ * A row here IS the approval: meeting the requirements only makes a student
+ * eligible, and nothing is downloadable until an admin signs it off. Revoking
+ * removes the row.
+ */
 export const certificates = sqliteTable("certificates", {
   id: text("id").primaryKey(),
   userId: text("user_id").references(() => users.id).notNull(),
   courseId: text("course_id").references(() => courses.id).notNull(),
   issuedAt: text("issued_at").notNull(),
+  approvedBy: text("approved_by"),
+  // Printed on the certificate as "completed during the period from … to …".
+  periodStart: text("period_start"),
+  periodEnd: text("period_end"),
   pdfUrl: text("pdf_url"),
 });
 
