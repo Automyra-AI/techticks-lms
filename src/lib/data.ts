@@ -22,11 +22,29 @@ import {
   presentationGroups,
   presentationMembers,
   certificates,
+  appSettings,
   quizzes,
   quizAttempts,
 } from "./db/schema";
+import { getActiveBatchId } from "./batch";
+import { visibleToBatch } from "./batch-shared";
 import type { DashboardStats } from "@/types";
 import type { SessionUser } from "./auth";
+
+export { visibleToBatch, getActiveBatchId };
+
+/**
+ * The students in the batch currently being viewed.
+ *
+ * Every staff-facing list is narrowed through this, so one cohort's
+ * submissions, attendance and grades never appear while another is selected.
+ */
+const batchStudents = cache(async () => {
+  const batchId = await getActiveBatchId();
+  return (await loadUsers()).filter((u) => u.role === "student" && u.batchId === batchId);
+});
+
+const batchStudentIds = cache(async () => new Set((await batchStudents()).map((u) => u.id)));
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -132,9 +150,11 @@ function avgProgress(rows: { progress: number | null }[]): string {
 }
 
 export async function getAdminStats(): Promise<DashboardStats[]> {
-  const [studentRows, courseRows, subRows, enrollRows, sessionRows, attRows, annRows] =
+  const [batchId, studentRows, ids, courseRows, allSubs, allEnrolls, allSessions, allAtt, allAnn] =
     await Promise.all([
-      loadUsers().then((r) => r.filter((u) => u.role === "student")),
+      getActiveBatchId(),
+      batchStudents(),
+      batchStudentIds(),
       db.select().from(courses),
       loadSubmissions(),
       loadEnrollments(),
@@ -143,12 +163,20 @@ export async function getAdminStats(): Promise<DashboardStats[]> {
       db.select().from(announcements),
     ]);
 
+  // Everything below counts this batch only — the dashboard describes the
+  // cohort the admin has selected, not the school.
+  const subRows = allSubs.filter((s) => ids.has(s.studentId));
+  const enrollRows = allEnrolls.filter((e) => ids.has(e.userId));
+  const attRows = allAtt.filter((a) => ids.has(a.studentId));
+  const sessionRows = allSessions.filter((x) => visibleToBatch(x.batchId, batchId));
+  const annRows = allAnn.filter((a) => visibleToBatch(a.batchId, batchId));
+
   const pending = subRows.filter((s) => s.status === "pending").length;
   const approved = subRows.filter((s) => s.status === "approved").length;
   const todaySessions = sessionRows.filter((s) => (s.scheduledAt ?? "").slice(0, 10) === today()).length;
 
   return [
-    { label: "Total Students", value: studentRows.length, trend: "neutral" },
+    { label: "Students", value: studentRows.length, trend: "neutral" },
     { label: "Total Courses", value: courseRows.length, trend: "neutral" },
     { label: "Pending Reviews", value: pending, change: pending ? "Needs attention" : undefined, trend: "neutral" },
     { label: "Completed Assignments", value: approved, trend: "neutral" },
@@ -163,7 +191,9 @@ export async function getTrainerStats(trainerId: string): Promise<DashboardStats
   const trainerCourses = await db.select().from(courses).where(eq(courses.trainerId, trainerId));
   const courseIds = trainerCourses.map((c) => c.id);
 
-  const [allEnrolls, subRows, sessionRows, attRows, annRows] = await Promise.all([
+  const [batchId, ids, allEnrolls, allSubs, allSessions, allAtt, allAnn] = await Promise.all([
+    getActiveBatchId(),
+    batchStudentIds(),
     loadEnrollments(),
     loadSubmissions(),
     db.select().from(sessions),
@@ -171,10 +201,16 @@ export async function getTrainerStats(trainerId: string): Promise<DashboardStats
     db.select().from(announcements),
   ]);
 
-  const myEnrolls = allEnrolls.filter((e) => courseIds.includes(e.courseId));
+  const myEnrolls = allEnrolls.filter((e) => courseIds.includes(e.courseId) && ids.has(e.userId));
+  const subRows = allSubs.filter((s) => ids.has(s.studentId));
+  const attRows = allAtt.filter((a) => ids.has(a.studentId));
+  const annRows = allAnn.filter((a) => visibleToBatch(a.batchId, batchId));
   const pending = subRows.filter((s) => s.status === "pending").length;
-  const todaySessions = sessionRows.filter(
-    (s) => courseIds.includes(s.courseId) && (s.scheduledAt ?? "").slice(0, 10) === today()
+  const todaySessions = allSessions.filter(
+    (s) =>
+      courseIds.includes(s.courseId) &&
+      visibleToBatch(s.batchId, batchId) &&
+      (s.scheduledAt ?? "").slice(0, 10) === today()
   ).length;
 
   return [
@@ -253,11 +289,13 @@ export async function getAllCourses() {
 }
 /** Each course with its real student count, lesson (roadmap node) count, and avg progress. */
 export async function getCoursesWithStats() {
-  const [courseRows, enrollRows, nodeRows] = await Promise.all([
+  const [courseRows, allEnrolls, nodeRows, ids] = await Promise.all([
     db.select().from(courses),
     loadEnrollments(),
     loadRoadmapNodes(),
+    batchStudentIds(),
   ]);
+  const enrollRows = allEnrolls.filter((e) => ids.has(e.userId));
 
   return courseRows.map((course) => {
     const courseEnrolls = enrollRows.filter((e) => e.courseId === course.id);
@@ -322,8 +360,8 @@ export async function getAllAssignments(batchId?: string | null) {
     .from(assignments)
     .orderBy(desc(assignments.createdAt));
 
-  if (batchId === undefined) return rows;
-  return rows.filter((a) => visibleToBatch(a.batchId, batchId));
+  const scope = batchId === undefined ? await getActiveBatchId() : batchId;
+  return rows.filter((a) => visibleToBatch(a.batchId, scope));
 }
 
 export async function getStudentSubmissions(studentId: string) {
@@ -373,6 +411,7 @@ export async function getSubmissionsForGrading() {
     loadUsers(),
     loadAssignments(),
   ]);
+  const ids = await batchStudentIds();
   const userById = new Map(userRows.map((u) => [u.id, u]));
   const assignmentById = new Map(assignmentRows.map((a) => [a.id, a]));
 
@@ -380,6 +419,7 @@ export async function getSubmissionsForGrading() {
     status === "pending" ? 0 : status === "revision_needed" ? 1 : status === "late" ? 2 : 3;
 
   return subRows
+    .filter((s) => ids.has(s.studentId))
     .map((s) => ({
       id: s.id,
       assignmentId: s.assignmentId,
@@ -407,29 +447,44 @@ export async function getSubmissionsForGrading() {
 
 export async function getAllSessions(batchId?: string | null) {
   const rows = await db.select().from(sessions).orderBy(sessions.scheduledAt);
-  if (batchId === undefined) return rows;
-  return rows.filter((x) => visibleToBatch(x.batchId, batchId));
+  const scope = batchId === undefined ? await getActiveBatchId() : batchId;
+  return rows.filter((x) => visibleToBatch(x.batchId, scope));
 }
 
 export async function getAnnouncements(batchId?: string | null) {
   const rows = await db.select().from(announcements).orderBy(desc(announcements.createdAt));
-  if (batchId === undefined) return rows;
-  return rows.filter((a) => visibleToBatch(a.batchId, batchId));
+  const scope = batchId === undefined ? await getActiveBatchId() : batchId;
+  return rows.filter((a) => visibleToBatch(a.batchId, scope));
 }
 
-export async function getResources() {
-  return db.select().from(resources).orderBy(desc(resources.createdAt));
+export async function getResources(batchId?: string | null) {
+  const rows = await db.select().from(resources).orderBy(desc(resources.createdAt));
+  const scope = batchId === undefined ? await getActiveBatchId() : batchId;
+  return rows.filter((r) => visibleToBatch(r.batchId, scope));
 }
 
 export async function getWeeks(courseId: string) {
   return db.select().from(weeks).where(eq(weeks.courseId, courseId)).orderBy(weeks.weekNumber);
 }
 
+/**
+ * Every student in the school, ignoring the selected batch.
+ *
+ * Only for the batch management screen, whose whole purpose is moving students
+ * between cohorts. Everything else goes through getUsers, which scopes.
+ */
+export async function getAllStudents() {
+  return (await loadUsers()).filter((u) => u.role === "student");
+}
+
+/**
+ * Users for the roster. Students are narrowed to the batch being viewed; staff
+ * accounts are not, since a trainer or admin works across cohorts.
+ */
 export async function getUsers(role?: "admin" | "trainer" | "student") {
-  if (role) {
-    return (await loadUsers()).filter((u) => u.role === role);
-  }
-  return db.select().from(users);
+  const [rows, batchId] = await Promise.all([loadUsers(), getActiveBatchId()]);
+  const inScope = rows.filter((u) => u.role !== "student" || u.batchId === batchId);
+  return role ? inScope.filter((u) => u.role === role) : inScope;
 }
 
 /**
@@ -443,7 +498,7 @@ export async function getUsers(role?: "admin" | "trainer" | "student") {
  */
 export async function getStudentProgressRows() {
   const [userRows, batchRows, subRows, everyAssignment, attRows, attemptRows] = await Promise.all([
-    loadUsers().then((r) => r.filter((u) => u.role === "student")),
+    batchStudents(),
     loadBatches(),
     loadSubmissions(),
     loadAssignments(),
@@ -508,11 +563,13 @@ export async function getStudentProgressRows() {
  * so they are left out of both lists.
  */
 export async function getAssignmentSubmissionStatus() {
-  const [everyAssignment, studentRows, subRows] = await Promise.all([
+  const [allAssignments, studentRows, subRows, batchId] = await Promise.all([
     loadAssignments(),
-    loadUsers().then((r) => r.filter((u) => u.role === "student")),
+    batchStudents(),
     loadSubmissions(),
+    getActiveBatchId(),
   ]);
+  const everyAssignment = allAssignments.filter((a) => visibleToBatch(a.batchId, batchId));
 
   return everyAssignment.map((a) => {
     const expected = studentRows.filter((u) => visibleToBatch(a.batchId, u.batchId));
@@ -557,18 +614,18 @@ export async function getAssignmentSubmissionStatus() {
  * unscoped one — which is what the student portal renders.
  */
 export async function getPresentations(forStudent?: { id: string; batchId: string | null }) {
-  const [rounds, groups, members, studentRows] = await Promise.all([
+  const [rounds, groups, members, studentRows, activeBatch] = await Promise.all([
     db.select().from(presentations),
     db.select().from(presentationGroups),
     db.select().from(presentationMembers),
     loadUsers().then((r) => r.filter((u) => u.role === "student")),
+    getActiveBatchId(),
   ]);
 
   const studentById = new Map(studentRows.map((u) => [u.id, u]));
 
-  const visible = forStudent
-    ? rounds.filter((p) => visibleToBatch(p.batchId, forStudent.batchId))
-    : rounds;
+  const scope = forStudent ? forStudent.batchId : activeBatch;
+  const visible = rounds.filter((p) => visibleToBatch(p.batchId, scope));
 
   return visible
     .map((round) => {
@@ -630,7 +687,7 @@ export async function getStudentsForBatch(batchId: string | null) {
  */
 export async function getCertificateApprovals() {
   const [studentRows, certRows, batchRows] = await Promise.all([
-    loadUsers().then((r) => r.filter((u) => u.role === "student")),
+    batchStudents(),
     db.select().from(certificates),
     loadBatches(),
   ]);
@@ -653,6 +710,7 @@ export async function getCertificateApprovals() {
         issuedAt: cert?.issuedAt ?? null,
         periodStart: cert?.periodStart ?? null,
         periodEnd: cert?.periodEnd ?? null,
+        displayName: cert?.displayName ?? null,
       };
     })
   );
@@ -674,7 +732,40 @@ export async function getMyCertificate(userId: string) {
     issuedAt: cert.issuedAt,
     periodStart: cert.periodStart,
     periodEnd: cert.periodEnd,
+    displayName: cert.displayName,
     courseTitle: course?.title ?? "AI Automation Bootcamp",
+  };
+}
+
+/**
+ * Certificate settings that apply to every certificate: the two signature
+ * images and the course name as it should be printed.
+ *
+ * Kept out of the certificates table because they are the same for everyone —
+ * an admin sets them once rather than on each approval.
+ */
+export const CERTIFICATE_SETTING_KEYS = [
+  "certificate_ceo_signature",
+  "certificate_instructor_signature",
+  "certificate_course_label",
+  "certificate_script_font",
+] as const;
+
+export type CertificateSettings = {
+  ceoSignature: string | null;
+  instructorSignature: string | null;
+  courseLabel: string | null;
+  scriptFont: string | null;
+};
+
+export async function getCertificateSettings(): Promise<CertificateSettings> {
+  const rows = await db.select().from(appSettings);
+  const get = (key: string) => rows.find((r) => r.key === key)?.value || null;
+  return {
+    ceoSignature: get("certificate_ceo_signature"),
+    instructorSignature: get("certificate_instructor_signature"),
+    courseLabel: get("certificate_course_label"),
+    scriptFont: get("certificate_script_font"),
   };
 }
 
@@ -693,10 +784,7 @@ export async function getStudentAttendance(studentId: string) {
 
 /** Students enrolled across all courses (id, name, email), for attendance rosters. */
 export async function getEnrolledStudents() {
-  const [enrollRows, userRows] = await Promise.all([
-    loadEnrollments(),
-    loadUsers().then((r) => r.filter((u) => u.role === "student")),
-  ]);
+  const [enrollRows, userRows] = await Promise.all([loadEnrollments(), batchStudents()]);
   const enrolledIds = new Set(enrollRows.map((e) => e.userId));
   return userRows
     .filter((u) => enrolledIds.has(u.id))
@@ -708,11 +796,13 @@ export async function getEnrolledStudents() {
  * summary. Used by the trainer attendance manager.
  */
 export async function getSessionsWithAttendance() {
-  const [sessionRows, attRows, students] = await Promise.all([
+  const [allSessions, attRows, students, batchId] = await Promise.all([
     db.select().from(sessions).orderBy(desc(sessions.scheduledAt)),
     loadAttendance(),
     getEnrolledStudents(),
+    getActiveBatchId(),
   ]);
+  const sessionRows = allSessions.filter((x) => visibleToBatch(x.batchId, batchId));
 
   return sessionRows.map((s) => {
     const marks = attRows.filter((a) => a.sessionId === s.id);
@@ -977,14 +1067,17 @@ function parseQuestions(json: string): QuizQuestion[] {
 
 /** Quizzes with question count, attempt stats, and per-student results (trainer view). */
 export async function getQuizzesForStaff() {
-  const [quizRows, attemptRows, userRows] = await Promise.all([
+  const [allQuizzes, attemptRows, userRows, batchId, ids] = await Promise.all([
     db.select().from(quizzes).orderBy(desc(quizzes.createdAt)),
     db.select().from(quizAttempts).orderBy(desc(quizAttempts.submittedAt)),
     loadUsers(),
+    getActiveBatchId(),
+    batchStudentIds(),
   ]);
+  const quizRows = allQuizzes.filter((q) => visibleToBatch(q.batchId, batchId));
   const userById = new Map(userRows.map((u) => [u.id, u]));
   return quizRows.map((q) => {
-    const attempts = attemptRows.filter((a) => a.quizId === q.id);
+    const attempts = attemptRows.filter((a) => a.quizId === q.id && ids.has(a.studentId));
     const passedCount = attempts.filter((a) => a.passed).length;
     const parsed = parseQuestions(q.questions);
     return {
@@ -1072,19 +1165,30 @@ const rel = (iso?: string | null) =>
  */
 export async function getRecentActivities(user?: { id: string; role: string }) {
   const isStudent = user?.role === "student";
+  // Staff see only the batch they have selected; a student only ever sees
+  // their own activity.
+  const [batchId, ids] = await Promise.all([getActiveBatchId(), batchStudentIds()]);
   const [subRows, enrollRows, annRows, userRows, assignmentRows] = await Promise.all([
     // Same memoised table as the rest of the page; ordering and the limit move
     // in-memory so this costs no extra round trip.
     loadSubmissions().then((rows) =>
       rows
-        .filter((x) => (isStudent ? x.studentId === user!.id : true))
+        .filter((x) => (isStudent ? x.studentId === user!.id : ids.has(x.studentId)))
         .sort((a, b) => (b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""))
         .slice(0, 5)
     ),
     isStudent
       ? db.select().from(enrollments).where(eq(enrollments.userId, user!.id)).orderBy(desc(enrollments.enrolledAt)).limit(5)
-      : db.select().from(enrollments).orderBy(desc(enrollments.enrolledAt)).limit(5),
-    db.select().from(announcements).orderBy(desc(announcements.createdAt)).limit(5),
+      : db
+          .select()
+          .from(enrollments)
+          .orderBy(desc(enrollments.enrolledAt))
+          .then((rows) => rows.filter((e) => ids.has(e.userId)).slice(0, 5)),
+    db
+      .select()
+      .from(announcements)
+      .orderBy(desc(announcements.createdAt))
+      .then((rows) => rows.filter((a) => visibleToBatch(a.batchId, batchId)).slice(0, 5)),
     loadUsers(),
     loadAssignments(),
   ]);
@@ -1121,13 +1225,17 @@ export async function getRecentActivities(user?: { id: string; role: string }) {
 
 /** Charts derived from real data; empty arrays when there's nothing to show. */
 export async function getChartData() {
-  const [studentRows, nodeRows, attRows, sessionRows, weekRows] = await Promise.all([
-    loadUsers().then((r) => r.filter((u) => u.role === "student")),
+  const [studentRows, nodeRows, allAtt, allSessions, weekRows, batchId, ids] = await Promise.all([
+    batchStudents(),
     loadRoadmapNodes(),
     loadAttendance(),
     db.select().from(sessions),
     db.select().from(weeks),
+    getActiveBatchId(),
+    batchStudentIds(),
   ]);
+  const attRows = allAtt.filter((a) => ids.has(a.studentId));
+  const sessionRows = allSessions.filter((x) => visibleToBatch(x.batchId, batchId));
 
   // Cumulative student sign-ups by month.
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1211,7 +1319,4 @@ export const getUserBatchId = cache(async (userId: string) => {
   return row?.batchId ?? null;
 });
 
-/** True when a row scoped to `rowBatchId` should be visible to `batchId`. */
-export function visibleToBatch(rowBatchId: string | null, batchId: string | null) {
-  return !rowBatchId || rowBatchId === batchId;
-}
+

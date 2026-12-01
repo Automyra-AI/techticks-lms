@@ -7,6 +7,15 @@ import { getSession } from "@/lib/auth";
 const isStaff = (role?: string) => role === "admin" || role === "trainer";
 
 /**
+ * The name to print. Stored only when it differs from the account name, so a
+ * later correction to the account still flows through to the certificate.
+ */
+function nameOnCertificate(given: unknown, accountName: string) {
+  const name = typeof given === "string" ? given.trim().slice(0, 120) : "";
+  return name && name !== accountName ? name : null;
+}
+
+/**
  * Approve a student's certificate.
  *
  * Meeting the requirements only makes a student eligible — the certificate
@@ -47,6 +56,7 @@ export async function POST(request: Request) {
       .set({
         periodStart: body.periodStart || existing.periodStart,
         periodEnd: body.periodEnd || existing.periodEnd,
+        displayName: nameOnCertificate(body.displayName, student.name),
         approvedBy: session.id,
       })
       .where(eq(certificates.id, existing.id));
@@ -62,6 +72,7 @@ export async function POST(request: Request) {
     approvedBy: session.id,
     periodStart: body.periodStart || null,
     periodEnd: body.periodEnd || null,
+    displayName: nameOnCertificate(body.displayName, student.name),
   });
 
   return NextResponse.json({ ok: true, certificateId: id });

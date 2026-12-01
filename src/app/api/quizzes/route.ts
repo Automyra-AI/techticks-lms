@@ -3,6 +3,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { quizzes, quizAttempts, courses } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
+import { getActiveBatchId } from "@/lib/batch";
 
 type Question = { question: string; options: string[]; correctIndex: number };
 
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
   await db.insert(quizzes).values({
     id,
     courseId,
-    batchId: body.batchId || null,
+    batchId: body.batchId || (await getActiveBatchId()),
     title: body.title,
     questions: JSON.stringify(questions),
     timeLimit: body.timeLimit ?? 10,

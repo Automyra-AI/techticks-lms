@@ -190,6 +190,7 @@ export const attendance = sqliteTable("attendance", {
 export const resources = sqliteTable("resources", {
   id: text("id").primaryKey(),
   courseId: text("course_id").references(() => courses.id).notNull(),
+  batchId: text("batch_id"),
   title: text("title").notNull(),
   description: text("description"),
   category: text("category", {
@@ -281,7 +282,20 @@ export const certificates = sqliteTable("certificates", {
   // Printed on the certificate as "completed during the period from … to …".
   periodStart: text("period_start"),
   periodEnd: text("period_end"),
+  // The name as printed. Falls back to the student's own name; an admin can
+  // correct a spelling here without renaming the account.
+  displayName: text("display_name"),
   pdfUrl: text("pdf_url"),
+});
+
+/**
+ * Small key/value store for settings that belong to the whole install rather
+ * than to any one row -- the certificate signatures and course label live here.
+ */
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at"),
 });
 
 export const lessonProgress = sqliteTable("lesson_progress", {

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { getBatchesWithCounts, getUnassignedStudentCount, getUsers } from "@/lib/data";
+import { getBatchesWithCounts, getUnassignedStudentCount, getAllStudents } from "@/lib/data";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CreateBatchButton, EditBatchButton, DeleteBatchButton } from "@/components/batches/batch-actions";
@@ -21,7 +21,7 @@ export default async function BatchesPage() {
   const [batchList, unassigned, students] = await Promise.all([
     getBatchesWithCounts(),
     getUnassignedStudentCount(),
-    getUsers("student"),
+    getAllStudents(),
   ]);
 
   return (

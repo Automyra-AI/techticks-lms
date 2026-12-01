@@ -31,6 +31,7 @@ import type { SessionUser } from "@/lib/auth";
 import { useState } from "react";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
+import { BatchSwitcher, type BatchOption } from "@/components/layout/batch-switcher";
 
 /** Shared spring so the pill, the tap dip and the icon pop feel like one motion. */
 const SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
@@ -147,8 +148,19 @@ export function Sidebar({ user }: { user: SessionUser }) {
   );
 }
 
-export function Header({ user }: { user: SessionUser }) {
+export function Header({
+  user,
+  batchOptions,
+  activeBatchId,
+  batchLabel,
+}: {
+  user: SessionUser;
+  batchOptions: BatchOption[];
+  activeBatchId: string | null;
+  batchLabel: string | null;
+}) {
   const pathname = usePathname();
+  const isStaff = user.role === "admin" || user.role === "trainer";
   const section = NAV_ITEMS.find(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
   );
@@ -159,10 +171,14 @@ export function Header({ user }: { user: SessionUser }) {
         <h1 className="truncate text-xl font-bold leading-tight text-zinc-100">
           {section?.title ?? "TechTicks Academy"}
         </h1>
-        <p className="truncate text-xs font-medium capitalize text-zinc-500">{user.role}</p>
+        <p className="truncate text-xs font-medium capitalize text-zinc-500">
+          {user.role}
+          {!isStaff && batchLabel && ` · ${batchLabel}`}
+        </p>
       </div>
 
       <div className="flex items-center gap-4">
+        {isStaff && <BatchSwitcher options={batchOptions} activeId={activeBatchId} />}
         <ThemeToggle />
         <NotificationBell />
 

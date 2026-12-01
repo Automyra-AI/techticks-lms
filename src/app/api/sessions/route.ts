@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { sessions, courses, attendance } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
+import { getActiveBatchId } from "@/lib/batch";
 
 export async function GET() {
   const session = await getSession();
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   await db.insert(sessions).values({
     id,
     courseId,
-    batchId: body.batchId || null,
+    batchId: body.batchId || (await getActiveBatchId()),
     title: body.title,
     description: body.description || null,
     scheduledAt: body.scheduledAt || null,

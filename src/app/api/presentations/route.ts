@@ -8,6 +8,7 @@ import {
   courses,
 } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
+import { getActiveBatchId } from "@/lib/batch";
 
 const isStaff = (role?: string) => role === "admin" || role === "trainer";
 
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
   await db.insert(presentations).values({
     id,
     courseId,
-    batchId: body.batchId || null,
+    batchId: body.batchId || (await getActiveBatchId()),
     title: body.title.trim(),
     description: body.description || null,
     mode: body.mode === "individual" ? "individual" : "group",
@@ -59,7 +60,7 @@ export async function PATCH(request: Request) {
     .set({
       title: body.title,
       description: body.description || null,
-      batchId: body.batchId || null,
+      batchId: body.batchId || (await getActiveBatchId()),
       mode: body.mode === "individual" ? "individual" : "group",
       scheduledAt: body.scheduledAt || null,
     })

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/utils";
 import { GraduationCap, Download, Share2, CheckCircle2, Clock, Lock } from "lucide-react";
 import { certificateHtml } from "@/components/certificates/certificate-template";
+import type { CertificateSettings } from "@/components/certificates/certificate-approvals";
 
 type Requirement = { label: string; met: boolean; detail?: string };
 
@@ -14,6 +15,7 @@ export type MyCertificate = {
   issuedAt: string;
   periodStart: string | null;
   periodEnd: string | null;
+  displayName: string | null;
   courseTitle: string;
 };
 
@@ -29,11 +31,13 @@ export function CertificateClient({
   requirements,
   allMet,
   certificate,
+  settings,
 }: {
   studentName: string;
   requirements: Requirement[];
   allMet: boolean;
   certificate: MyCertificate | null;
+  settings: CertificateSettings;
 }) {
   const approved = Boolean(certificate);
   const met = requirements.filter((r) => r.met).length;
@@ -41,11 +45,14 @@ export function CertificateClient({
   function openCertificate() {
     if (!certificate) return;
     const html = certificateHtml({
-      studentName,
-      courseTitle: certificate.courseTitle,
+      studentName: certificate.displayName ?? studentName,
+      courseLabel: settings.courseLabel,
       periodStart: certificate.periodStart,
       periodEnd: certificate.periodEnd,
-      logoUrl: `${window.location.origin}/techticks-logo.png`,
+      scriptFont: settings.scriptFont,
+      ceoSignature: settings.ceoSignature,
+      instructorSignature: settings.instructorSignature,
+      baseUrl: window.location.origin,
     });
     const w = window.open("", "_blank");
     if (!w) return;

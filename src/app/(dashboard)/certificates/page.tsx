@@ -3,7 +3,7 @@ import {
   getCertificateProgress,
   getCertificateApprovals,
   getMyCertificate,
-  getAllCourses,
+  getCertificateSettings,
 } from "@/lib/data";
 import { CertificateClient } from "@/components/certificates/certificate-client";
 import { CertificateApprovals } from "@/components/certificates/certificate-approvals";
@@ -15,23 +15,24 @@ export default async function CertificatesPage() {
   const isStaff = session.role === "admin" || session.role === "trainer";
 
   if (isStaff) {
-    const [rows, courses] = await Promise.all([getCertificateApprovals(), getAllCourses()]);
+    const [rows, settings] = await Promise.all([
+      getCertificateApprovals(),
+      getCertificateSettings(),
+    ]);
     return (
       <div className="space-y-6">
         <p className="text-zinc-400">
           Approve who receives a certificate — a student cannot download one until you do
         </p>
-        <CertificateApprovals
-          rows={rows}
-          courseTitle={courses[0]?.title ?? "AI-Automation Course"}
-        />
+        <CertificateApprovals rows={rows} settings={settings} />
       </div>
     );
   }
 
-  const [{ requirements, allMet }, certificate] = await Promise.all([
+  const [{ requirements, allMet }, certificate, settings] = await Promise.all([
     getCertificateProgress(session.id),
     getMyCertificate(session.id),
+    getCertificateSettings(),
   ]);
 
   return (
@@ -40,6 +41,7 @@ export default async function CertificatesPage() {
       requirements={requirements}
       allMet={allMet}
       certificate={certificate}
+      settings={settings}
     />
   );
 }

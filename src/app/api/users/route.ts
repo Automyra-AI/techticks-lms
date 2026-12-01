@@ -16,6 +16,7 @@ import {
   weeklyRemarks,
 } from "@/lib/db/schema";
 import { getSession, hashPassword } from "@/lib/auth";
+import { getActiveBatchId } from "@/lib/batch";
 
 export async function GET() {
   const session = await getSession();
@@ -51,8 +52,9 @@ export async function POST(request: Request) {
     role: body.role,
     phone: body.phone ?? null,
     github: body.github ?? null,
-    // Only students belong to a cohort; staff accounts leave it null.
-    batchId: body.role === "student" ? body.batchId || null : null,
+    // Only students belong to a cohort; staff accounts leave it null. With no
+    // batch named, they join the one the admin is currently looking at.
+    batchId: body.role === "student" ? body.batchId || (await getActiveBatchId()) : null,
     createdAt: new Date().toISOString(),
   });
 

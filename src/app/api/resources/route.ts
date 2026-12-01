@@ -3,6 +3,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { resources, courses } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
+import { getActiveBatchId } from "@/lib/batch";
 
 export async function GET() {
   const session = await getSession();
@@ -28,6 +29,8 @@ export async function POST(request: Request) {
   await db.insert(resources).values({
     id,
     courseId: body.courseId ?? firstCourse?.id,
+    // Stamped with the batch being viewed, so another cohort never sees it.
+    batchId: body.batchId || (await getActiveBatchId()),
     title: body.title,
     description: body.description ?? null,
     category: body.category,
