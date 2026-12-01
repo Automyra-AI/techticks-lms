@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { roadmapNodes } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
+import { getActiveBatchId } from "@/lib/batch";
+import { visibleToBatch } from "@/lib/batch-shared";
 
 /**
  * Mark a roadmap topic as covered.
@@ -25,6 +27,15 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       { error: "Only a trainer or admin can mark a topic as covered." },
       { status: 403 }
+    );
+  }
+
+  // Each batch has its own copy of a topic, so a tick must land on the one
+  // belonging to the batch being viewed.
+  if (!visibleToBatch(node.batchId, await getActiveBatchId())) {
+    return NextResponse.json(
+      { error: "That topic belongs to another batch. Switch batch and try again." },
+      { status: 409 }
     );
   }
 

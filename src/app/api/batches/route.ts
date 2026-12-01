@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { batches, courses, users } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
+import { cloneRoadmapForBatch } from "@/lib/batch";
 
 const isStaff = (role?: string) => role === "admin" || role === "trainer";
 
@@ -42,8 +43,12 @@ export async function POST(request: Request) {
     createdAt: new Date().toISOString(),
   });
 
+  // A new cohort starts the syllabus from the beginning, not partway through
+  // whatever the previous batch had already covered.
+  const topics = await cloneRoadmapForBatch(courseId, id);
+
   const [batch] = await db.select().from(batches).where(eq(batches.id, id));
-  return NextResponse.json({ batch });
+  return NextResponse.json({ batch, roadmapTopics: topics });
 }
 
 export async function PATCH(request: Request) {

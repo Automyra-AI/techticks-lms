@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import { asc, eq } from "drizzle-orm";
 import { db } from "./db";
-import { batches, users } from "./db/schema";
+import { batches, roadmapNodes, users } from "./db/schema";
 import { getSession } from "./auth";
 
 export { BATCH_COOKIE, UNASSIGNED, visibleToBatch } from "./batch-shared";
@@ -66,4 +66,38 @@ export const getActiveBatchId = cache(async (): Promise<string | null> => {
   return options.find((o) => o.id !== null)?.id ?? null;
 });
 
+/**
+ * Give a new batch its own copy of the course roadmap, with nothing ticked off.
+ *
+ * The topics and their order are copied from whichever batch has the fullest
+ * roadmap, so a new cohort is taught the same syllabus — but every status
+ * resets to not_started, and the quiz and assignment links are dropped,
+ * because those belong to the batch they were created for.
+ *
+ * Returns how many topics were copied; 0 if the batch already has a roadmap.
+ */
+export async function cloneRoadmapForBatch(courseId: string, batchId: string) {
+  const all = await db.select().from(roadmapNodes).where(eq(roadmapNodes.courseId, courseId));
+  if (all.some((n) => n.batchId === batchId)) return 0;
 
+  // Take the whole template from one batch rather than mixing several.
+  const byBatch = new Map<string, typeof all>();
+  for (const node of all) {
+    const key = node.batchId ?? "";
+    byBatch.set(key, [...(byBatch.get(key) ?? []), node]);
+  }
+  const template = [...byBatch.values()].sort((a, b) => b.length - a.length)[0] ?? [];
+  if (template.length === 0) return 0;
+
+  await db.insert(roadmapNodes).values(
+    template.map((node) => ({
+      ...node,
+      id: crypto.randomUUID(),
+      batchId,
+      status: "not_started" as const,
+      quizId: null,
+      assignmentId: null,
+    }))
+  );
+  return template.length;
+}

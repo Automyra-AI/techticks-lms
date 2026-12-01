@@ -21,6 +21,7 @@ import {
 } from "@/lib/db/schema";
 import { getSession } from "@/lib/auth";
 import { buildRoadmapNodes } from "@/lib/db/default-roadmap";
+import { getActiveBatchId } from "@/lib/batch";
 
 export async function GET() {
   const session = await getSession();
@@ -67,7 +68,10 @@ export async function POST(request: Request) {
       createdAt: new Date().toISOString(),
     });
     // Give every new course the default AI Automation roadmap so it isn't empty.
-    await db.insert(roadmapNodes).values(buildRoadmapNodes(id));
+    const batchId = await getActiveBatchId();
+    await db.insert(roadmapNodes).values(
+      buildRoadmapNodes(id).map((node) => ({ ...node, batchId }))
+    );
   } catch {
     return NextResponse.json({ error: "Could not create course. Please try again." }, { status: 500 });
   }

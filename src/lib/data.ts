@@ -132,6 +132,18 @@ const loadUsers = cache(async () => db.select().from(users));
 const loadAttendance = cache(async () => db.select().from(attendance));
 const loadQuizAttempts = cache(async () => db.select().from(quizAttempts));
 const loadRoadmapNodes = cache(async () => db.select().from(roadmapNodes));
+
+/**
+ * The roadmap for the batch being viewed.
+ *
+ * Each cohort has its own copy of the topics, so progress is per batch: a new
+ * batch starts with nothing completed rather than showing the last one's
+ * ticked-off work.
+ */
+const batchNodes = cache(async () => {
+  const [rows, batchId] = await Promise.all([loadRoadmapNodes(), getActiveBatchId()]);
+  return rows.filter((n) => visibleToBatch(n.batchId, batchId));
+});
 const loadEnrollments = cache(async () => db.select().from(enrollments));
 const loadBatches = cache(async () => db.select().from(batches));
 
@@ -165,7 +177,7 @@ export async function getAdminStats(): Promise<DashboardStats[]> {
       batchStudentIds(),
       db.select().from(courses),
       loadSubmissions(),
-      loadRoadmapNodes(),
+      batchNodes(),
       db.select().from(sessions),
       loadAttendance(),
       db.select().from(announcements),
@@ -206,7 +218,7 @@ export async function getTrainerStats(trainerId: string): Promise<DashboardStats
     db.select().from(sessions),
     loadAttendance(),
     db.select().from(announcements),
-    loadRoadmapNodes(),
+    batchNodes(),
   ]);
 
   const myEnrolls = allEnrolls.filter((e) => courseIds.includes(e.courseId) && ids.has(e.userId));
@@ -236,7 +248,7 @@ export async function getStudentStats(userId: string): Promise<DashboardStats[]>
   const batchId = await getUserBatchId(userId);
   const [userSubmissions, nodeRows, myAttendance, everyAssignment] = await Promise.all([
     loadSubmissions().then((r) => r.filter((x) => x.studentId === userId)),
-    loadRoadmapNodes(),
+    batchNodes(),
     loadAttendance().then((r) => r.filter((x) => x.studentId === userId)),
     loadAssignments(),
   ]);
@@ -284,12 +296,12 @@ export async function getDashboardStats(user: SessionUser): Promise<DashboardSta
 }
 
 export async function getRoadmapNodes(courseId?: string) {
-  if (courseId) {
-    return db.select().from(roadmapNodes).where(eq(roadmapNodes.courseId, courseId)).orderBy(roadmapNodes.orderIndex);
-  }
-  const [firstCourse] = await db.select().from(courses).limit(1);
-  if (!firstCourse) return [];
-  return db.select().from(roadmapNodes).where(eq(roadmapNodes.courseId, firstCourse.id)).orderBy(roadmapNodes.orderIndex);
+  const rows = await batchNodes();
+  const course = courseId ?? (await db.select().from(courses).limit(1))[0]?.id;
+  if (!course) return [];
+  return rows
+    .filter((n) => n.courseId === course)
+    .sort((a, b) => a.orderIndex - b.orderIndex);
 }
 
 export async function getAllCourses() {
@@ -300,7 +312,7 @@ export async function getCoursesWithStats() {
   const [courseRows, allEnrolls, nodeRows, ids] = await Promise.all([
     db.select().from(courses),
     loadEnrollments(),
-    loadRoadmapNodes(),
+    batchNodes(),
     batchStudentIds(),
   ]);
   const enrollRows = allEnrolls.filter((e) => ids.has(e.userId));
@@ -321,7 +333,7 @@ export async function getCoursesWithStats() {
  */
 export async function getStudentProgressBreakdown(userId: string) {
   const [enrollment] = (await loadEnrollments()).filter((e) => e.userId === userId);
-  const nodeRows = await db.select().from(roadmapNodes).orderBy(roadmapNodes.orderIndex);
+  const nodeRows = [...(await batchNodes())].sort((a, b) => a.orderIndex - b.orderIndex);
 
   const completed = nodeRows.filter((n) => n.status === "completed").length;
   const overall = nodeRows.length ? Math.round((completed / nodeRows.length) * 100) : (enrollment?.progress ?? 0);
@@ -927,7 +939,7 @@ export async function getStudentBadges(userId: string): Promise<Badge[]> {
     db.select().from(lessonProgress).where(eq(lessonProgress.userId, userId)),
     loadSubmissions().then((r) => r.filter((x) => x.studentId === userId)),
     loadQuizAttempts().then((r) => r.filter((x) => x.studentId === userId)),
-    loadRoadmapNodes(),
+    batchNodes(),
     getStudentStreak(userId),
   ]);
 
@@ -1231,7 +1243,7 @@ export async function getRecentActivities(user?: { id: string; role: string }) {
 
 /** Charts derived from real data; empty arrays when there's nothing to show. */
 export async function getChartData() {
-  const [studentRows, nodeRows] = await Promise.all([batchStudents(), loadRoadmapNodes()]);
+  const [studentRows, nodeRows] = await Promise.all([batchStudents(), batchNodes()]);
 
   // Cumulative student sign-ups by month.
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

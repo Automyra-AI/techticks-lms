@@ -49,6 +49,9 @@ export const enrollments = sqliteTable("enrollments", {
 export const roadmapNodes = sqliteTable("roadmap_nodes", {
   id: text("id").primaryKey(),
   courseId: text("course_id").references(() => courses.id).notNull(),
+  // Each batch works through its own copy, so a new cohort starts at zero
+  // instead of inheriting the previous one's ticked-off topics.
+  batchId: text("batch_id"),
   title: text("title").notNull(),
   description: text("description"),
   difficulty: text("difficulty", { enum: ["beginner", "intermediate", "advanced"] }).default("beginner"),
