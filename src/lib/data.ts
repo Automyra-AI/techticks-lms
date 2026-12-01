@@ -143,21 +143,29 @@ function attendancePercent(rows: { status: string | null }[]): string {
 }
 
 /** Average enrollment progress; "0%" when there are no enrollments. */
-function avgProgress(rows: { progress: number | null }[]): string {
-  if (!rows.length) return "0%";
-  const sum = rows.reduce((acc, r) => acc + (r.progress ?? 0), 0);
-  return `${Math.round(sum / rows.length)}%`;
+/**
+ * How far the class has got, as a percentage of the roadmap.
+ *
+ * `enrollments.progress` is never written to — it is created as 0 and left
+ * there — so averaging it reported 0% forever. Topics are ticked off by the
+ * trainer for the whole class, so the roadmap is where progress actually
+ * lives, and it is the same figure students see on their own dashboard.
+ */
+function roadmapPercent(nodes: { status: string | null }[]): number {
+  if (!nodes.length) return 0;
+  const done = nodes.filter((n) => n.status === "completed").length;
+  return Math.round((done / nodes.length) * 100);
 }
 
 export async function getAdminStats(): Promise<DashboardStats[]> {
-  const [batchId, studentRows, ids, courseRows, allSubs, allEnrolls, allSessions, allAtt, allAnn] =
+  const [batchId, studentRows, ids, courseRows, allSubs, nodeRows, allSessions, allAtt, allAnn] =
     await Promise.all([
       getActiveBatchId(),
       batchStudents(),
       batchStudentIds(),
       db.select().from(courses),
       loadSubmissions(),
-      loadEnrollments(),
+      loadRoadmapNodes(),
       db.select().from(sessions),
       loadAttendance(),
       db.select().from(announcements),
@@ -166,7 +174,6 @@ export async function getAdminStats(): Promise<DashboardStats[]> {
   // Everything below counts this batch only — the dashboard describes the
   // cohort the admin has selected, not the school.
   const subRows = allSubs.filter((s) => ids.has(s.studentId));
-  const enrollRows = allEnrolls.filter((e) => ids.has(e.userId));
   const attRows = allAtt.filter((a) => ids.has(a.studentId));
   const sessionRows = allSessions.filter((x) => visibleToBatch(x.batchId, batchId));
   const annRows = allAnn.filter((a) => visibleToBatch(a.batchId, batchId));
@@ -181,7 +188,7 @@ export async function getAdminStats(): Promise<DashboardStats[]> {
     { label: "Pending Reviews", value: pending, change: pending ? "Needs attention" : undefined, trend: "neutral" },
     { label: "Completed Assignments", value: approved, trend: "neutral" },
     { label: "Today's Sessions", value: todaySessions, trend: "neutral" },
-    { label: "Avg Progress", value: avgProgress(enrollRows), trend: "neutral" },
+    { label: "Avg Progress", value: `${roadmapPercent(nodeRows)}%`, trend: "neutral" },
     { label: "Attendance", value: attendancePercent(attRows), trend: "neutral" },
     { label: "Announcements", value: annRows.length, trend: "neutral" },
   ];
@@ -191,7 +198,7 @@ export async function getTrainerStats(trainerId: string): Promise<DashboardStats
   const trainerCourses = await db.select().from(courses).where(eq(courses.trainerId, trainerId));
   const courseIds = trainerCourses.map((c) => c.id);
 
-  const [batchId, ids, allEnrolls, allSubs, allSessions, allAtt, allAnn] = await Promise.all([
+  const [batchId, ids, allEnrolls, allSubs, allSessions, allAtt, allAnn, nodeRows] = await Promise.all([
     getActiveBatchId(),
     batchStudentIds(),
     loadEnrollments(),
@@ -199,6 +206,7 @@ export async function getTrainerStats(trainerId: string): Promise<DashboardStats
     db.select().from(sessions),
     loadAttendance(),
     db.select().from(announcements),
+    loadRoadmapNodes(),
   ]);
 
   const myEnrolls = allEnrolls.filter((e) => courseIds.includes(e.courseId) && ids.has(e.userId));
@@ -217,7 +225,7 @@ export async function getTrainerStats(trainerId: string): Promise<DashboardStats
     { label: "My Students", value: myEnrolls.length, trend: "neutral" },
     { label: "Today's Sessions", value: todaySessions, trend: "neutral" },
     { label: "Pending Reviews", value: pending, change: pending ? "Action needed" : undefined, trend: "neutral" },
-    { label: "Average Progress", value: avgProgress(myEnrolls), trend: "neutral" },
+    { label: "Average Progress", value: `${roadmapPercent(nodeRows)}%`, trend: "neutral" },
     { label: "Attendance", value: attendancePercent(attRows), trend: "neutral" },
     { label: "Announcements", value: annRows.length, trend: "neutral" },
   ];
@@ -300,9 +308,7 @@ export async function getCoursesWithStats() {
   return courseRows.map((course) => {
     const courseEnrolls = enrollRows.filter((e) => e.courseId === course.id);
     const lessons = nodeRows.filter((n) => n.courseId === course.id).length;
-    const progress = courseEnrolls.length
-      ? Math.round(courseEnrolls.reduce((a, e) => a + (e.progress ?? 0), 0) / courseEnrolls.length)
-      : 0;
+    const progress = roadmapPercent(nodeRows.filter((n) => n.courseId === course.id));
     return { ...course, students: courseEnrolls.length, lessons, progress };
   });
 }
@@ -1225,17 +1231,7 @@ export async function getRecentActivities(user?: { id: string; role: string }) {
 
 /** Charts derived from real data; empty arrays when there's nothing to show. */
 export async function getChartData() {
-  const [studentRows, nodeRows, allAtt, allSessions, weekRows, batchId, ids] = await Promise.all([
-    batchStudents(),
-    loadRoadmapNodes(),
-    loadAttendance(),
-    db.select().from(sessions),
-    db.select().from(weeks),
-    getActiveBatchId(),
-    batchStudentIds(),
-  ]);
-  const attRows = allAtt.filter((a) => ids.has(a.studentId));
-  const sessionRows = allSessions.filter((x) => visibleToBatch(x.batchId, batchId));
+  const [studentRows, nodeRows] = await Promise.all([batchStudents(), loadRoadmapNodes()]);
 
   // Cumulative student sign-ups by month.
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1265,24 +1261,7 @@ export async function getChartData() {
       ]
     : [];
 
-  // Attendance % per week (attendance → session → week number).
-  const weekOfSession = new Map(sessionRows.map((s) => [s.id, s.weekId]));
-  const numberOfWeek = new Map(weekRows.map((w) => [w.id, w.weekNumber]));
-  const perWeek = new Map<number, { attended: number; total: number }>();
-  for (const a of attRows) {
-    const weekId = weekOfSession.get(a.sessionId);
-    const num = weekId ? numberOfWeek.get(weekId) : undefined;
-    if (num == null) continue;
-    const bucket = perWeek.get(num) ?? { attended: 0, total: 0 };
-    bucket.total += 1;
-    if (a.status === "present" || a.status === "late") bucket.attended += 1;
-    perWeek.set(num, bucket);
-  }
-  const weeklyAttendance = [...perWeek.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([num, b]) => ({ week: `W${num}`, attendance: Math.round((b.attended / b.total) * 100) }));
-
-  return { studentGrowth, courseCompletion, weeklyAttendance };
+  return { studentGrowth, courseCompletion };
 }
 
 /** Batches with their student counts, for the management screen. */

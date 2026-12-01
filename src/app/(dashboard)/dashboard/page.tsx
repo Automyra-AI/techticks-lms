@@ -20,7 +20,7 @@ export default async function DashboardPage() {
     // Only staff render charts — fetching this for a student was two extra
     // table reads whose results were thrown away.
     isStudent
-      ? Promise.resolve({ studentGrowth: [], courseCompletion: [], weeklyAttendance: [] })
+      ? Promise.resolve({ studentGrowth: [], courseCompletion: [] })
       : getChartData(),
     getRecentActivities(session),
     isStudent ? getStudentProgressBreakdown(session.id) : Promise.resolve(null),

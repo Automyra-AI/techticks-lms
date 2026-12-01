@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  BarChart,
-  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -37,7 +35,6 @@ interface DashboardClientProps {
   chartData: {
     studentGrowth: { month: string; students: number }[];
     courseCompletion: { name: string; value: number }[];
-    weeklyAttendance: { week: string; attendance: number }[];
   };
   activities: { id: string; action: string; time: string; type: string }[];
   /** Supplied by the dashboard only; analytics reuses this view without a hero. */
@@ -226,24 +223,6 @@ export function DashboardClient({ stats, role, userName, chartData, activities, 
             </CardContent>
           </Card>
 
-          <Card className="lg:col-span-2">
-            <CardHeader>
-              <CardTitle>Weekly Attendance</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ResponsiveContainer width="100%" height={200}>
-                <BarChart data={chartData.weeklyAttendance}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
-                  <XAxis dataKey="week" stroke={AXIS} fontSize={12} />
-                  <YAxis stroke={AXIS} fontSize={12} domain={[0, 100]} />
-                  <Tooltip
-                    contentStyle={TOOLTIP}
-                  />
-                  <Bar dataKey="attendance" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
         </div>
       )}
 
