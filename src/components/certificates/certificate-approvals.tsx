@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Label } from "@/components/ui/input";
 import { cn, formatDate } from "@/lib/utils";
-import { CheckCircle2, Clock, ExternalLink, GraduationCap, Trash2, Upload, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, ExternalLink, GraduationCap, PenLine, Trash2, XCircle } from "lucide-react";
+import { SignaturePad } from "@/components/certificates/signature-pad";
 import {
   certificateHtml,
   SCRIPT_FONTS,
@@ -180,8 +181,7 @@ function CertificateSetup({ settings }: { settings: CertificateSettings }) {
 
         {error && <p className="text-sm text-red-400">{error}</p>}
         <p className="text-xs text-zinc-500">
-          A PNG with a transparent background sits best on the signature line. These appear on
-          every certificate.
+          Signed once here and printed on every certificate, above the line.
         </p>
       </CardContent>
     </Card>
@@ -199,31 +199,18 @@ function SignatureField({
   busy: boolean;
   onChange: (value: string | null) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [tooBig, setTooBig] = useState(false);
-
-  function pick(file: File | undefined) {
-    if (!file) return;
-    setTooBig(false);
-    if (file.size > 500 * 1024) {
-      setTooBig(true);
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => onChange(String(reader.result));
-    reader.readAsDataURL(file);
-  }
+  const [open, setOpen] = useState(false);
 
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
       <div className="flex items-center gap-3 rounded-lg border border-[var(--line)] bg-[var(--surface-sunk)] p-3">
-        <span className="flex h-12 flex-1 items-center justify-center overflow-hidden rounded bg-white">
+        <span className="flex h-14 flex-1 items-center justify-center overflow-hidden rounded bg-white px-2">
           {value ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={value} alt="" className="max-h-11 w-auto object-contain" />
+            <img src={value} alt={label} className="max-h-12 w-auto object-contain" />
           ) : (
-            <span className="text-xs text-zinc-400">No signature yet</span>
+            <span className="text-xs text-zinc-400">Not signed yet</span>
           )}
         </span>
         <div className="flex flex-col gap-1.5">
@@ -231,10 +218,10 @@ function SignatureField({
             type="button"
             variant="secondary"
             disabled={busy}
-            onClick={() => input.current?.click()}
+            onClick={() => setOpen(true)}
             className="h-8 px-2.5 text-xs"
           >
-            <Upload className="h-3.5 w-3.5" /> Upload
+            <PenLine className="h-3.5 w-3.5" /> {value ? "Re-sign" : "Sign"}
           </Button>
           {value && (
             <Button
@@ -248,15 +235,23 @@ function SignatureField({
             </Button>
           )}
         </div>
-        <input
-          ref={input}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={(e) => pick(e.target.files?.[0])}
-        />
       </div>
-      {tooBig && <p className="text-xs text-red-400">Keep the image under 500 KB.</p>}
+
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={label}
+        description="Draw your signature — it goes straight onto the certificate"
+        className="max-w-2xl"
+      >
+        <SignaturePad
+          busy={busy}
+          onSave={(dataUrl) => {
+            onChange(dataUrl);
+            setOpen(false);
+          }}
+        />
+      </Modal>
     </div>
   );
 }
